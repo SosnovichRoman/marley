@@ -9,10 +9,15 @@ export {}
 declare module 'vue' {
   export interface GlobalComponents {
     AppointmentModel: typeof import('./src/components/AppointmentModel.vue')['default']
+    AppointmentTypeSelector: typeof import('./src/components/AppointmentTypeSelector.vue')['default']
     BookAppointmentModel: typeof import('./src/components/BookAppointmentModel.vue')['default']
     Calendar: typeof import('./src/components/Calendar.vue')['default']
     DepartmentSelector: typeof import('./src/components/DepartmentSelector.vue')['default']
     DiagnosticModel: typeof import('./src/components/DiagnosticModel.vue')['default']
+    EncounterModel: typeof import('./src/components/EncounterModel.vue')['default']
+    MedicalRecord: typeof import('./src/components/MedicalRecord.vue')['default']
+    MedicationModel: typeof import('./src/components/MedicationModel.vue')['default']
+    OrdersModel: typeof import('./src/components/OrdersModel.vue')['default']
     Payment: typeof import('./src/components/Payment.vue')['default']
     PractitionerSelector: typeof import('./src/components/PractitionerSelector.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
