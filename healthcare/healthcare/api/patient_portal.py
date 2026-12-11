@@ -386,6 +386,39 @@ def get_settings():
 
 
 @frappe.whitelist()
+def get_appointment_types():
+	return frappe.db.get_all(
+		"Appointment Type",
+		filters={"allow_booking_for": "Practitioner"},
+		fields=["name", "appointment_type", "default_duration"],
+		order_by="appointment_type asc",
+	)
+
+
+def _portal_billing_details(doc):
+	# Portal booking works without a charge item until Healthcare Settings is filled in.
+	try:
+		return get_appointment_billing_item_and_rate(doc)
+	except frappe.ValidationError:
+		return None
+
+
+def _portal_appointment_type(appointment_type=None):
+	if appointment_type in (None, "", "null", "undefined"):
+		return frappe.db.get_single_value("Healthcare Settings", "default_appointment_type")
+
+	row = frappe.db.get_value(
+		"Appointment Type",
+		appointment_type,
+		["name", "allow_booking_for"],
+		as_dict=True,
+	)
+	if not row or row.allow_booking_for != "Practitioner":
+		frappe.throw(_("Appointment Type is not available for booking"))
+	return row.name
+
+
+@frappe.whitelist()
 def get_slots(practitioner, date):
 	date = getdate() if date in ["undefined", "", "null"] else getdate(date)
 	practitioner = None if practitioner in ["undefined", "", "null"] else practitioner
@@ -433,10 +466,13 @@ def get_slots(practitioner, date):
 
 
 @frappe.whitelist()
-def make_appointment(practitioner, patient, date, slot):
+def make_appointment(practitioner, patient, date, slot, appointment_type=None):
 	doc = frappe.new_doc("Patient Appointment")
-	doc.appointment_type = frappe.db.get_single_value("Healthcare Settings", "default_appointment_type")
+	doc.appointment_type = _portal_appointment_type(appointment_type)
 	doc.appointment_for = frappe.db.get_value("Appointment Type", doc.appointment_type, "allow_booking_for")
+	duration = frappe.db.get_value("Appointment Type", doc.appointment_type, "default_duration")
+	if duration:
+		doc.duration = duration
 	company = frappe.defaults.get_user_default("company")
 	if not company:
 		company = frappe.db.get_single_value("Global Defaults", "default_company")
@@ -472,16 +508,17 @@ def make_appointment(practitioner, patient, date, slot):
 
 	doc.service_unit = service_unit
 
-	practitioner_service = get_appointment_billing_item_and_rate(doc)
-	doc.billing_item = practitioner_service["service_item"]
-	doc.paid_amount = practitioner_service["practitioner_charge"]
+	practitioner_service = _portal_billing_details(doc)
+	if practitioner_service:
+		doc.billing_item = practitioner_service["service_item"]
+		doc.paid_amount = practitioner_service["practitioner_charge"]
 	doc.insert(ignore_permissions=True)
 
 	return doc
 
 
 @frappe.whitelist()
-def get_fees(practitioner=None, date=None):
+def get_fees(practitioner=None, date=None, appointment_type=None):
 	if not (practitioner or date):
 		return
 
@@ -495,11 +532,14 @@ def get_fees(practitioner=None, date=None):
 			"doctype": "Patient Appointment",
 			"inpatient_record": "",
 			"practitioner": practitioner,
-			"appointment_type": frappe.get_single_value("Healthcare Settings", "default_appointment_type"),
+			"appointment_type": _portal_appointment_type(appointment_type),
 		}
 	)
 
-	details = get_appointment_billing_item_and_rate(doc)
+	details = _portal_billing_details(doc) or {
+		"service_item": None,
+		"practitioner_charge": 0,
+	}
 
 	return {
 		"details": details,

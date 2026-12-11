@@ -30,13 +30,24 @@
 
 					<!-- Practitioner Selection -->
 					<PractitionerSelector
-						v-if="(show_practitioners || departments.length == 1) && !show_calendar && !booked"
+						v-if="(show_practitioners || departments.length == 1) && !show_appointment_types && !show_calendar && !booked"
 						:items="paginatedPractitioners"
 						:selected="selectedPractitioner"
 						:page="practitionerPage"
 						:totalPages="totalPractitionerPages"
 						@update:selected="selectedPractitioner = $event"
 						@update:page="practitionerPage = $event"
+					/>
+
+					<!-- Appointment Type Selection -->
+					<AppointmentTypeSelector
+						v-if="show_appointment_types && !show_calendar && !booked"
+						:items="paginatedAppointmentTypes"
+						:selected="selectedAppointmentType"
+						:page="typePage"
+						:totalPages="totalTypePages"
+						@update:selected="selectedAppointmentType = $event"
+						@update:page="typePage = $event"
 					/>
 
 					<!-- Booking View -->
@@ -153,7 +164,7 @@
 			<div class="flex justify-center gap-2 ">
 				<Button
 					v-if="!success"
-					:disabled="!(show_practitioners || show_calendar || booked)"
+					:disabled="!(show_practitioners || show_appointment_types || show_calendar || booked)"
 					size="md"
 					variant="subtle"
 					@click="goToPrevious()"
@@ -162,7 +173,7 @@
 				</Button>
 				<Button
 					v-if="!show_calendar && !booked && !success"
-					:disabled="!((selectedDepartment && !show_practitioners) || (selectedPractitioner && show_practitioners && !show_calendar && !booked))"
+					:disabled="!canGoNext"
 					size="md"
 					variant="solid"
 					@click="goToNext()"
@@ -234,6 +245,7 @@ import {
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import DepartmentSelector from '@/components/DepartmentSelector.vue'
 import PractitionerSelector from '@/components/PractitionerSelector.vue'
+import AppointmentTypeSelector from '@/components/AppointmentTypeSelector.vue'
 import Calendar from '@/components/Calendar.vue'
 import Payment from '@/components/Payment.vue'
 
@@ -247,6 +259,8 @@ const patientOptions = ref([])
 const selectedPatient = ref(JSON.parse(localStorage.getItem("patient")) || {})
 const selectedDepartment = ref(null);
 const selectedPractitioner = ref(null);
+const selectedAppointmentType = ref(null);
+const appointmentTypes = ref([]);
 const selectedDate = ref(null);
 let selectedSlot = ref(null);
 let practitioner = ref(null);
@@ -255,6 +269,7 @@ let appointment = ref(null);
 let alert_dialog = ref(false);
 let show_calendar = ref(false);
 let show_practitioners = ref(false);
+let show_appointment_types = ref(false);
 let booked = ref(false);
 let success = ref(false);
 const minimized = ref(false);
@@ -265,7 +280,6 @@ let dialog_message = ref("");
 let error = ref("");
 
 let currentStep = ref(1)
-let intervalCount = ref(2);
 const currency = ref("")
 
 onMounted(() => {
@@ -289,6 +303,7 @@ onMounted(() => {
 
 const deptPage = ref(1);
 const practitionerPage = ref(1);
+const typePage = ref(1);
 const itemsPerPage = 8;
 const consultationFee = ref(0)
 const registrationFee = ref(0)
@@ -311,6 +326,7 @@ const razorpayCheckoutJS = ref(null);
 
 const totalDeptPages = computed(() => Math.ceil(departments.value.length / itemsPerPage));
 const totalPractitionerPages = computed(() => Math.ceil(practitioners.value.length / itemsPerPage));
+const totalTypePages = computed(() => Math.ceil(appointmentTypes.value.length / itemsPerPage));
 
 const paginatedDepartments = computed(() => {
 	const start = (deptPage.value - 1) * itemsPerPage
@@ -320,6 +336,11 @@ const paginatedDepartments = computed(() => {
 const paginatedPractitioners = computed(() => {
 	const start = (practitionerPage.value - 1) * itemsPerPage
 	return practitioners.value.slice(start, start + itemsPerPage)
+});
+
+const paginatedAppointmentTypes = computed(() => {
+	const start = (typePage.value - 1) * itemsPerPage
+	return appointmentTypes.value.slice(start, start + itemsPerPage)
 });
 
 let fetchDepartments = createResource({
@@ -340,19 +361,33 @@ let fetchDepartments = createResource({
 	}
 });
 
-watch([() => departments.value.length, () => healthcareSettings.value.collect_payment], ([deptLength, collectPayment]) => {
-	if (deptLength > 1 && collectPayment) {
-		intervalCount.value = 4
-	} else if (deptLength > 1 && !collectPayment) {
-		intervalCount.value = 3
-	} else if (deptLength === 1 && collectPayment) {
-		intervalCount.value = 3
-	} else {
-		intervalCount.value = 2
-	}
+const intervalCount = computed(() => {
+	let count = 2
+	if (departments.value.length > 1) count += 1
+	if (appointmentTypes.value.length > 1) count += 1
+	if (healthcareSettings.value.collect_payment) count += 1
+	return count
 })
 
 const progressCount = computed(() => (currentStep.value / intervalCount.value) * 100)
+
+const canGoNext = computed(() => {
+	if (show_appointment_types.value && !show_calendar.value && !booked.value) {
+		return !!selectedAppointmentType.value
+	}
+	return !!((selectedDepartment.value && !show_practitioners.value) || (selectedPractitioner.value && show_practitioners.value && !show_calendar.value && !booked.value))
+})
+
+function stepIndex(name) {
+	const steps = []
+	if (departments.value.length > 1) steps.push('department')
+	steps.push('practitioner')
+	if (appointmentTypes.value.length > 1) steps.push('type')
+	steps.push('calendar')
+	if (healthcareSettings.value.collect_payment) steps.push('payment')
+	const index = steps.indexOf(name)
+	return index >= 0 ? index + 1 : 1
+}
 
 function fetchPractitioners(deptName) {
 	error.value = null;
@@ -408,7 +443,8 @@ function get_fees(pract, date) {
 		makeParams() {
 			return {
 				practitioner: pract || null,
-				date: date
+				date: date,
+				appointment_type: selectedAppointmentType.value || null,
 			};
 		},
 		onSuccess(response) {
@@ -437,6 +473,7 @@ async function bookSlot() {
 					patient: selectedPatient.value?.value || null,
 					date: selectedDate.value,
 					slot: selectedSlot.value.slot,
+					appointment_type: selectedAppointmentType.value || null,
 				};
 			},
 			onSuccess(response) {
@@ -466,36 +503,81 @@ async function bookSlot() {
 	}
 }
 
-function goToNext() {
+async function loadAppointmentTypes() {
+	error.value = null
+	const resource = createResource({
+		url: "/api/method/healthcare.healthcare.api.patient_portal.get_appointment_types",
+		method: "GET",
+	})
+	const response = await resource.fetch()
+	appointmentTypes.value = Array.isArray(response) ? response : []
+	return appointmentTypes.value
+}
+
+async function goToNext() {
 	error.value = null;
 	if (selectedDepartment.value && !selectedPractitioner.value) {
 		show_practitioners.value = true
 		fetchPractitioners(selectedDepartment.value)
-		currentStep.value = 2
-	} else if (selectedPractitioner.value) {
+		currentStep.value = stepIndex('practitioner')
+	} else if (selectedPractitioner.value && !show_appointment_types.value && !show_calendar.value) {
+		let types = []
+		try {
+			types = await loadAppointmentTypes()
+		} catch (e) {
+			error.value = e?.messages?.[0] || e
+			return
+		}
+		if (types.length === 1) {
+			selectedAppointmentType.value = types[0].name
+		}
+		show_practitioners.value = false
+		if (types.length > 1) {
+			show_appointment_types.value = true
+			currentStep.value = stepIndex('type')
+		} else {
+			show_calendar.value = true
+			currentStep.value = stepIndex('calendar')
+		}
+	} else if (selectedAppointmentType.value && show_appointment_types.value) {
+		show_appointment_types.value = false
 		show_calendar.value = true
-		currentStep.value = departments.value.length > 1 ? 3 : 2
+		currentStep.value = stepIndex('calendar')
 	}
 }
 
 function goToPrevious() {
 	error.value = null;
-	if (show_practitioners.value && !show_calendar.value && !booked.value) {
+	if (booked.value) {
+		show_calendar.value = true
+		booked.value = false
+		currentStep.value = stepIndex('calendar')
+	} else if (show_calendar.value && !booked.value) {
+		show_calendar.value = false
+		selectedDate.value = null
+		slots.value = []
+		selectedSlot.value = null
+		if (appointmentTypes.value.length > 1) {
+			show_appointment_types.value = true
+			show_practitioners.value = false
+			currentStep.value = stepIndex('type')
+		} else {
+			show_practitioners.value = true
+			currentStep.value = stepIndex('practitioner')
+		}
+	} else if (show_appointment_types.value) {
+		show_appointment_types.value = false
+		selectedAppointmentType.value = null
+		show_practitioners.value = true
+		currentStep.value = stepIndex('practitioner')
+	} else if (show_practitioners.value && !show_calendar.value && !booked.value) {
 		selectedDepartment.value = null
 		selectedPractitioner.value = null
+		selectedAppointmentType.value = null
+		appointmentTypes.value = []
 		show_practitioners.value = false
 		currentStep.value = 1
 		fetchDepartments.fetch()
-	} else if (show_calendar.value && !booked.value) {
-		show_calendar.value = false
-		show_practitioners.value = true
-		selectedDate.value = null
-		slots.value = []
-		currentStep.value = departments.value.length > 1 ? 2 : 1
-	} else if (booked.value) {
-		show_calendar.value = true
-		booked.value = false
-		currentStep.value = intervalCount.value - 1
 	}
 };
 
