@@ -56,6 +56,9 @@ doctype_js = {"Sales Invoice": "public/js/sales_invoice.js"}
 # 	"Role": "home_page"
 # }
 
+# Only portal patients. Role.home_page would also send staff who have the Patient role here.
+get_website_user_home_page = "healthcare.healthcare.patient_portal_access.get_website_user_home_page"
+
 # Generators
 # ----------
 
