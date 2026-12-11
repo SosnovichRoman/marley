@@ -1,7 +1,28 @@
 import frappe
 from frappe import _
+from werkzeug.exceptions import HTTPException
+from werkzeug.utils import redirect
 
 PORTAL_HOME = "/patient-portal"
+
+
+class PortalRedirect(HTTPException):
+	"""Browser redirect raised from before_request.
+
+	frappe.Redirect is only turned into a response while a website page is
+	rendering. From before_request it becomes "301 : Uncaught Exception".
+	application() returns get_response() for a werkzeug HTTPException.
+	"""
+
+	code = 302
+
+	def __init__(self, location: str):
+		super().__init__()
+		self.location = location
+
+	def get_response(self, environ=None, scope=None):
+		return redirect(self.location, code=self.code)
+
 
 ALLOWED_EXACT = {
 	"/patient-portal",
@@ -41,6 +62,16 @@ def is_portal_only_patient(user=None) -> bool:
 	return not _has_desk_role(roles)
 
 
+def get_website_user_home_page(user):
+	"""Home page after login and after the invitation password link.
+
+	Checked before Frappe rewrites an empty home page from "me" to "portal".
+	Staff who also have Patient keep their own desk home page.
+	"""
+	if is_portal_only_patient(user):
+		return "patient-portal"
+
+
 def portal_access_decision(path: str) -> str:
 	"""How to treat a path once the caller is known to be a portal-only patient.
 
@@ -72,8 +103,7 @@ def restrict_patient_portal():
 	if decision == "deny":
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 
-	frappe.local.flags.redirect_location = PORTAL_HOME
-	raise frappe.Redirect
+	raise PortalRedirect(PORTAL_HOME)
 
 
 def _has_desk_role(roles: set[str]) -> bool:
